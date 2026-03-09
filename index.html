@@ -1,0 +1,738 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Extrator de Áudio + Transcrição — GrupoPasdiora</title>
+<script src="coi-serviceworker.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,300;0,9..40,500;0,9..40,700;1,9..40,300&family=Playfair+Display:wght@700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0c0c0f;
+    --surface: #16161a;
+    --surface-2: #1e1e24;
+    --border: #2a2a32;
+    --text: #e8e6e3;
+    --text-dim: #8b8a88;
+    --accent: #c9a84c;
+    --accent-glow: #c9a84c33;
+    --success: #4caf7c;
+    --error: #d94f4f;
+    --info: #5b9bd5;
+    --radius: 12px;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--text); font-family: 'DM Sans', sans-serif;
+    min-height: 100vh; display: flex; flex-direction: column; align-items: center; overflow-x: hidden;
+  }
+  body::before {
+    content: ''; position: fixed; inset: 0; opacity: 0.03;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)'/%3E%3C/svg%3E");
+    pointer-events: none; z-index: 999;
+  }
+  .container { max-width: 720px; width: 100%; padding: 3rem 1.5rem; animation: fadeUp 0.8s ease; }
+  @keyframes fadeUp { from { opacity: 0; transform: translateY(20px); } to { opacity: 1; transform: translateY(0); } }
+
+  header { text-align: center; margin-bottom: 3rem; }
+  header .icon {
+    width: 56px; height: 56px; background: var(--accent-glow);
+    border: 1.5px solid var(--accent); border-radius: 16px;
+    display: inline-flex; align-items: center; justify-content: center;
+    margin-bottom: 1.5rem; font-size: 1.5rem;
+  }
+  header h1 {
+    font-family: 'Playfair Display', serif; font-size: 2rem; font-weight: 700;
+    letter-spacing: -0.02em; margin-bottom: 0.5rem;
+    background: linear-gradient(135deg, var(--text) 0%, var(--accent) 100%);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  header p { color: var(--text-dim); font-size: 0.95rem; font-weight: 300; line-height: 1.5; }
+
+  .steps { display: flex; justify-content: center; gap: 0.5rem; margin-bottom: 2rem; }
+  .step-dot { display: flex; align-items: center; gap: 0.4rem; font-size: 0.75rem; color: var(--text-dim); font-weight: 500; }
+  .step-dot .dot {
+    width: 28px; height: 28px; border-radius: 50%; background: var(--surface-2);
+    border: 1.5px solid var(--border); display: flex; align-items: center;
+    justify-content: center; font-size: 0.72rem; font-weight: 700; transition: all 0.3s;
+  }
+  .step-dot.active .dot { background: var(--accent); border-color: var(--accent); color: var(--bg); }
+  .step-dot.done .dot { background: var(--success); border-color: var(--success); color: #fff; }
+  .step-line { width: 40px; height: 2px; background: var(--border); align-self: center; border-radius: 2px; transition: background 0.3s; }
+  .step-line.done { background: var(--success); }
+
+  .drop-zone {
+    border: 2px dashed var(--border); border-radius: var(--radius); padding: 3rem 2rem;
+    text-align: center; cursor: pointer; transition: all 0.3s ease;
+    background: var(--surface); position: relative; overflow: hidden;
+  }
+  .drop-zone::before {
+    content: ''; position: absolute; inset: 0;
+    background: radial-gradient(circle at center, var(--accent-glow) 0%, transparent 70%);
+    opacity: 0; transition: opacity 0.3s;
+  }
+  .drop-zone:hover, .drop-zone.dragover { border-color: var(--accent); }
+  .drop-zone:hover::before, .drop-zone.dragover::before { opacity: 1; }
+  .drop-zone .drop-icon { font-size: 2.5rem; margin-bottom: 1rem; display: block; opacity: 0.7; }
+  .drop-zone .drop-text { font-size: 1rem; color: var(--text); margin-bottom: 0.35rem; }
+  .drop-zone .drop-hint { font-size: 0.82rem; color: var(--text-dim); font-weight: 300; }
+  .drop-zone input[type="file"] { display: none; }
+
+  .panel {
+    margin-top: 1.5rem; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius); padding: 1.5rem; display: none; animation: fadeUp 0.4s ease;
+  }
+  .panel.visible { display: block; }
+  .panel h3 { font-size: 0.8rem; text-transform: uppercase; letter-spacing: 0.1em; color: var(--text-dim); margin-bottom: 1rem; }
+
+  .file-info { display: flex; align-items: center; gap: 0.75rem; padding: 0.85rem 1rem; background: var(--surface-2); border-radius: 8px; margin-bottom: 1.25rem; }
+  .file-info .fi-icon { font-size: 1.3rem; }
+  .file-info .fi-details { flex: 1; min-width: 0; }
+  .file-info .fi-name { font-size: 0.9rem; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .file-info .fi-size { font-size: 0.78rem; color: var(--text-dim); font-weight: 300; }
+  .file-info .fi-remove { background: none; border: none; color: var(--text-dim); cursor: pointer; font-size: 1.1rem; padding: 4px; transition: color 0.2s; }
+  .file-info .fi-remove:hover { color: var(--error); }
+
+  .option-row { display: flex; gap: 0.75rem; margin-bottom: 1rem; }
+  .option-group { flex: 1; }
+  .option-group label { display: block; font-size: 0.8rem; color: var(--text-dim); margin-bottom: 0.4rem; font-weight: 500; }
+  .option-group select, .option-group input[type="text"], .option-group input[type="password"] {
+    width: 100%; padding: 0.6rem 0.85rem; background: var(--surface-2);
+    border: 1px solid var(--border); border-radius: 8px; color: var(--text);
+    font-family: inherit; font-size: 0.88rem; transition: border-color 0.2s;
+  }
+  .option-group select {
+    cursor: pointer; appearance: none;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%238b8a88' stroke-width='2'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+    background-repeat: no-repeat; background-position: right 0.75rem center;
+  }
+  .option-group select:focus, .option-group input:focus { outline: none; border-color: var(--accent); }
+  .api-note { font-size: 0.75rem; color: var(--text-dim); font-weight: 300; margin-top: 0.3rem; line-height: 1.4; }
+  .api-note a { color: var(--accent); text-decoration: none; }
+  .api-note a:hover { text-decoration: underline; }
+
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0.85rem 1rem; background: var(--surface-2); border-radius: 8px;
+    margin-bottom: 1rem; cursor: pointer; user-select: none;
+  }
+  .toggle-row .toggle-label { font-size: 0.88rem; font-weight: 500; }
+  .toggle-row .toggle-desc { font-size: 0.75rem; color: var(--text-dim); font-weight: 300; }
+  .toggle-switch {
+    width: 44px; height: 24px; background: var(--border); border-radius: 100px;
+    position: relative; flex-shrink: 0; transition: background 0.3s;
+  }
+  .toggle-switch::after {
+    content: ''; width: 18px; height: 18px; background: var(--text); border-radius: 50%;
+    position: absolute; top: 3px; left: 3px; transition: transform 0.3s;
+  }
+  .toggle-row.active .toggle-switch { background: var(--accent); }
+  .toggle-row.active .toggle-switch::after { transform: translateX(20px); }
+  .whisper-settings { display: none; margin-bottom: 1rem; animation: fadeUp 0.3s ease; }
+  .whisper-settings.visible { display: block; }
+
+  .btn-primary {
+    width: 100%; padding: 0.9rem; background: var(--accent); color: var(--bg);
+    border: none; border-radius: 8px; font-family: inherit; font-size: 0.95rem;
+    font-weight: 700; cursor: pointer; transition: all 0.2s; letter-spacing: 0.02em;
+  }
+  .btn-primary:hover { filter: brightness(1.1); transform: translateY(-1px); }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-primary:disabled { opacity: 0.5; cursor: not-allowed; transform: none; filter: none; }
+
+  .progress-section { margin-top: 1.5rem; display: none; animation: fadeUp 0.4s ease; }
+  .progress-section.visible { display: block; }
+  .progress-bar-wrap { background: var(--surface-2); border-radius: 100px; height: 8px; overflow: hidden; margin-bottom: 0.75rem; }
+  .progress-bar { height: 100%; background: linear-gradient(90deg, var(--accent), var(--success)); border-radius: 100px; width: 0%; transition: width 0.3s ease; }
+  .progress-label { font-size: 0.82rem; color: var(--text-dim); text-align: center; font-weight: 300; }
+
+  .result-section { margin-top: 1.5rem; display: none; animation: fadeUp 0.5s ease; }
+  .result-section.visible { display: block; }
+  .result-card { background: var(--surface); border: 1px solid var(--success); border-radius: var(--radius); padding: 1.5rem; }
+  .result-card .check { font-size: 2rem; margin-bottom: 0.75rem; display: block; text-align: center; }
+  .result-card .result-info { font-size: 0.9rem; color: var(--text-dim); margin-bottom: 1rem; text-align: center; }
+  .result-buttons { display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap; }
+  .btn-download, .btn-copy {
+    display: inline-flex; align-items: center; gap: 0.5rem; padding: 0.65rem 1.4rem;
+    border: none; border-radius: 8px; font-family: inherit; font-size: 0.85rem;
+    font-weight: 600; cursor: pointer; transition: all 0.2s; text-decoration: none;
+  }
+  .btn-download { background: var(--success); color: #fff; }
+  .btn-copy { background: var(--info); color: #fff; }
+  .btn-download:hover, .btn-copy:hover { filter: brightness(1.1); transform: translateY(-1px); }
+  .transcript-box {
+    margin-top: 1.25rem; background: var(--surface-2); border: 1px solid var(--border);
+    border-radius: 8px; padding: 1rem; max-height: 400px; overflow-y: auto;
+    font-size: 0.88rem; line-height: 1.7; color: var(--text); white-space: pre-wrap; word-wrap: break-word;
+  }
+  .btn-new {
+    display: block; margin: 1rem auto 0; font-size: 0.82rem; color: var(--text-dim);
+    cursor: pointer; background: none; border: none; font-family: inherit;
+    text-decoration: underline; text-underline-offset: 3px;
+  }
+  .btn-new:hover { color: var(--text); }
+  .error-msg {
+    margin-top: 1rem; padding: 0.85rem 1rem; background: #d94f4f18;
+    border: 1px solid var(--error); border-radius: 8px; color: var(--error);
+    font-size: 0.85rem; display: none; text-align: center;
+  }
+  .error-msg.visible { display: block; }
+  .log-area {
+    margin-top: 1rem; max-height: 120px; overflow-y: auto; background: var(--surface-2);
+    border-radius: 8px; padding: 0.75rem; font-family: 'DM Mono', 'SF Mono', 'Courier New', monospace;
+    font-size: 0.7rem; color: var(--text-dim); line-height: 1.6; display: none;
+  }
+  .log-area.visible { display: block; }
+  .info-banner {
+    padding: 0.7rem 0.85rem; border-radius: 8px; font-size: 0.8rem;
+    margin-bottom: 1rem; display: none; line-height: 1.4;
+  }
+  .info-banner.visible { display: block; }
+  .info-banner.warn { background: #c9a84c18; border: 1px solid var(--accent); color: var(--accent); }
+  .info-banner.info { background: #5b9bd518; border: 1px solid var(--info); color: var(--info); }
+  footer {
+    margin-top: 3rem; padding: 1.5rem; text-align: center;
+    font-size: 0.75rem; color: var(--text-dim); font-weight: 300; opacity: 0.6;
+  }
+  @media (max-width: 520px) {
+    .container { padding: 2rem 1rem; }
+    header h1 { font-size: 1.5rem; }
+    .option-row { flex-direction: column; gap: 0.5rem; }
+    .result-buttons { flex-direction: column; align-items: stretch; }
+    .btn-download, .btn-copy { justify-content: center; }
+  }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div class="icon">🎵</div>
+    <h1>Extrator + Transcrição</h1>
+    <p>Extraia áudio de vídeos e transcreva com Whisper AI.<br>Vídeos longos são divididos automaticamente em partes.</p>
+  </header>
+
+  <div class="steps">
+    <div class="step-dot active" id="step1"><span class="dot">1</span></div>
+    <div class="step-line" id="line1"></div>
+    <div class="step-dot" id="step2"><span class="dot">2</span></div>
+    <div class="step-line" id="line2"></div>
+    <div class="step-dot" id="step3"><span class="dot">3</span></div>
+  </div>
+
+  <div class="drop-zone" id="dropZone">
+    <span class="drop-icon">📁</span>
+    <div class="drop-text">Arraste seu vídeo aqui ou clique para selecionar</div>
+    <div class="drop-hint">MP4, MOV, AVI, MKV, WEBM — sem limite de duração</div>
+    <input type="file" id="fileInput" accept="video/*,audio/*">
+  </div>
+
+  <div class="panel" id="settingsPanel">
+    <h3>Configurações</h3>
+    <div class="file-info">
+      <span class="fi-icon">🎬</span>
+      <div class="fi-details">
+        <div class="fi-name" id="fileName">—</div>
+        <div class="fi-size" id="fileSize">—</div>
+      </div>
+      <button class="fi-remove" id="removeFile" title="Remover">✕</button>
+    </div>
+    <div class="option-row">
+      <div class="option-group">
+        <label>Formato de áudio</label>
+        <select id="formatSelect">
+          <option value="mp3">MP3 (universal)</option>
+          <option value="wav">WAV (sem compressão)</option>
+        </select>
+      </div>
+      <div class="option-group">
+        <label>Bitrate</label>
+        <select id="bitrateSelect">
+          <option value="128000">128 kbps</option>
+          <option value="192000">192 kbps</option>
+          <option value="256000">256 kbps</option>
+          <option value="320000">320 kbps</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="toggle-row" id="whisperToggle">
+      <div>
+        <div class="toggle-label">Transcrever com Whisper AI</div>
+        <div class="toggle-desc">Envia o áudio para a API da OpenAI e retorna o texto</div>
+      </div>
+      <div class="toggle-switch"></div>
+    </div>
+
+    <div class="whisper-settings" id="whisperSettings">
+      <div class="info-banner warn" id="sizeWarning">
+        ⚠️ Vídeo longo detectado. O áudio será dividido automaticamente em partes de ~20 min para transcrição.
+      </div>
+      <div class="option-row">
+        <div class="option-group" style="flex:2">
+          <label>Chave da API OpenAI</label>
+          <input type="password" id="apiKeyInput" placeholder="sk-proj-..." autocomplete="off">
+          <div class="api-note">Sua chave fica apenas no navegador. <a href="https://platform.openai.com/api-keys" target="_blank">Obter chave →</a></div>
+        </div>
+      </div>
+      <div class="option-row">
+        <div class="option-group">
+          <label>Idioma do áudio</label>
+          <select id="langSelect">
+            <option value="pt">Português</option>
+            <option value="en">Inglês</option>
+            <option value="es">Espanhol</option>
+            <option value="">Detectar automaticamente</option>
+          </select>
+        </div>
+        <div class="option-group">
+          <label>Modelo Whisper</label>
+          <select id="modelSelect">
+            <option value="whisper-1">whisper-1 (padrão)</option>
+          </select>
+        </div>
+      </div>
+    </div>
+
+    <button class="btn-primary" id="convertBtn">Extrair Áudio</button>
+    <div class="error-msg" id="errorMsg"></div>
+    <div class="log-area" id="logArea"></div>
+  </div>
+
+  <div class="progress-section" id="progressSection">
+    <div class="progress-bar-wrap"><div class="progress-bar" id="progressBar"></div></div>
+    <div class="progress-label" id="progressLabel">Carregando...</div>
+  </div>
+
+  <div class="result-section" id="resultSection">
+    <div class="result-card">
+      <span class="check">✅</span>
+      <div class="result-info" id="resultInfo">Concluído!</div>
+      <div class="result-buttons">
+        <a class="btn-download" id="downloadAudioBtn" download>⬇ Baixar Áudio</a>
+      </div>
+      <div id="transcriptContainer" style="display:none">
+        <div class="transcript-box" id="transcriptBox"></div>
+        <div class="result-buttons" style="margin-top:0.75rem">
+          <button class="btn-copy" id="copyBtn">📋 Copiar Texto</button>
+          <a class="btn-download" id="downloadTxtBtn" download style="background:var(--info)">⬇ Baixar .TXT</a>
+          <a class="btn-download" id="downloadSrtBtn" download style="background:#8b6cc1">⬇ Baixar .SRT</a>
+        </div>
+      </div>
+      <button class="btn-new" id="newBtn">Converter outro vídeo</button>
+    </div>
+  </div>
+
+  <footer>Extração local via FFmpeg.wasm · Transcrição via OpenAI Whisper API · Divisão automática para vídeos longos</footer>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@ffmpeg/ffmpeg@0.11.6/dist/ffmpeg.min.js"></script>
+
+<script>
+const { createFFmpeg, fetchFile } = FFmpeg;
+
+const $ = id => document.getElementById(id);
+const dropZone = $('dropZone'), fileInput = $('fileInput');
+const settingsPanel = $('settingsPanel'), fileNameEl = $('fileName'), fileSizeEl = $('fileSize');
+const removeFileBtn = $('removeFile'), formatSelect = $('formatSelect'), bitrateSelect = $('bitrateSelect');
+const whisperToggle = $('whisperToggle'), whisperSettings = $('whisperSettings');
+const apiKeyInput = $('apiKeyInput'), langSelect = $('langSelect');
+const convertBtn = $('convertBtn'), errorMsg = $('errorMsg'), logArea = $('logArea');
+const progressSection = $('progressSection'), progressBar = $('progressBar'), progressLabel = $('progressLabel');
+const resultSection = $('resultSection'), resultInfo = $('resultInfo');
+const downloadAudioBtn = $('downloadAudioBtn');
+const transcriptContainer = $('transcriptContainer'), transcriptBox = $('transcriptBox');
+const copyBtn = $('copyBtn'), downloadTxtBtn = $('downloadTxtBtn'), downloadSrtBtn = $('downloadSrtBtn');
+const sizeWarning = $('sizeWarning');
+const newBtn = $('newBtn');
+const step1 = $('step1'), step2 = $('step2'), step3 = $('step3');
+const line1 = $('line1'), line2 = $('line2');
+
+let selectedFile = null;
+let ff = null;
+let ffLoaded = false;
+let whisperEnabled = false;
+let transcriptionText = '';
+let srtText = '';
+
+// Each chunk = 20 minutes of audio at 64kbps mono 16kHz ≈ ~9.4 MB (well under 25 MB)
+const CHUNK_DURATION_SEC = 20 * 60; // 20 minutes
+
+function fmtSize(bytes) {
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1048576) return (bytes / 1024).toFixed(1) + ' KB';
+  if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MB';
+  return (bytes / 1073741824).toFixed(2) + ' GB';
+}
+
+function fmtTime(sec) {
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = Math.floor(sec % 60);
+  if (h > 0) return `${h}h${String(m).padStart(2,'0')}m`;
+  return `${m}m${String(s).padStart(2,'0')}s`;
+}
+
+function log(msg) {
+  logArea.classList.add('visible');
+  logArea.textContent += msg + '\n';
+  logArea.scrollTop = logArea.scrollHeight;
+}
+
+function showError(msg) { errorMsg.textContent = msg; errorMsg.classList.add('visible'); }
+function hideError() { errorMsg.classList.remove('visible'); }
+
+function setStep(n) {
+  [step1, step2, step3].forEach((s, i) => {
+    s.classList.remove('active', 'done');
+    if (i < n - 1) s.classList.add('done');
+    else if (i === n - 1) s.classList.add('active');
+  });
+  line1.classList.toggle('done', n > 1);
+  line2.classList.toggle('done', n > 2);
+}
+
+whisperToggle.addEventListener('click', () => {
+  whisperEnabled = !whisperEnabled;
+  whisperToggle.classList.toggle('active', whisperEnabled);
+  whisperSettings.classList.toggle('visible', whisperEnabled);
+  convertBtn.textContent = whisperEnabled ? 'Extrair Áudio + Transcrever' : 'Extrair Áudio';
+});
+
+function handleFile(file) {
+  if (!file) return;
+  if (!file.type.startsWith('video/') && !file.type.startsWith('audio/')) {
+    showError('Selecione um arquivo de vídeo ou áudio válido.');
+    return;
+  }
+  hideError();
+  selectedFile = file;
+  fileNameEl.textContent = file.name;
+  fileSizeEl.textContent = fmtSize(file.size);
+  settingsPanel.classList.add('visible');
+  resultSection.classList.remove('visible');
+  progressSection.classList.remove('visible');
+  logArea.classList.remove('visible');
+  logArea.textContent = '';
+  setStep(1);
+  // Show warning for files likely > 20min (rough estimate: >100MB video)
+  sizeWarning.classList.toggle('visible', file.size > 100 * 1048576);
+}
+
+dropZone.addEventListener('click', () => fileInput.click());
+dropZone.addEventListener('dragover', e => { e.preventDefault(); dropZone.classList.add('dragover'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('dragover'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault(); dropZone.classList.remove('dragover');
+  if (e.dataTransfer.files.length) handleFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', () => { if (fileInput.files.length) handleFile(fileInput.files[0]); });
+
+removeFileBtn.addEventListener('click', () => {
+  selectedFile = null; fileInput.value = '';
+  settingsPanel.classList.remove('visible');
+  resultSection.classList.remove('visible');
+  progressSection.classList.remove('visible');
+  setStep(1);
+});
+
+newBtn.addEventListener('click', () => {
+  selectedFile = null; fileInput.value = '';
+  settingsPanel.classList.remove('visible');
+  resultSection.classList.remove('visible');
+  progressSection.classList.remove('visible');
+  logArea.classList.remove('visible');
+  logArea.textContent = '';
+  transcriptionText = ''; srtText = '';
+  setStep(1);
+});
+
+async function initFFmpeg() {
+  if (ffLoaded) return;
+  ff = createFFmpeg({
+    log: false,
+    corePath: 'https://cdn.jsdelivr.net/npm/@ffmpeg/core@0.11.0/dist/ffmpeg-core.js',
+  });
+  ff.setLogger(({ message }) => { if (message) log(message); });
+  ff.setProgress(({ ratio }) => {
+    if (ratio >= 0 && ratio <= 1) {
+      progressBar.style.width = Math.round(ratio * 100) + '%';
+    }
+  });
+
+  log('Carregando FFmpeg.wasm...');
+  progressLabel.textContent = 'Carregando FFmpeg (primeira vez ~30s)...';
+  progressBar.style.width = '5%';
+  await ff.load();
+  ffLoaded = true;
+  log('FFmpeg pronto!');
+}
+
+// Get audio duration using FFmpeg probe
+async function getAudioDuration(inputName) {
+  // Try to extract duration from ffmpeg log output
+  return new Promise(async (resolve) => {
+    let duration = 0;
+    const origLogger = ff.setLogger(({ message }) => {
+      if (message) {
+        log(message);
+        // Parse "Duration: HH:MM:SS.xx"
+        const match = message.match(/Duration:\s*(\d+):(\d+):(\d+)\.(\d+)/);
+        if (match) {
+          duration = parseInt(match[1]) * 3600 + parseInt(match[2]) * 60 + parseInt(match[3]) + parseInt(match[4]) / 100;
+        }
+      }
+    });
+
+    try {
+      // Run a quick probe — just get info, no output
+      await ff.run('-i', inputName, '-f', 'null', '-t', '0', '-');
+    } catch(e) {
+      // ffmpeg exits with error for -f null but still prints duration
+    }
+
+    if (duration === 0) {
+      // Fallback: estimate from file size (64kbps = 8KB/s)
+      try {
+        const data = ff.FS('readFile', inputName);
+        duration = data.byteLength / 8000; // rough estimate
+      } catch(e) {}
+    }
+
+    resolve(duration);
+  });
+}
+
+async function transcribeChunk(audioBlob, chunkIndex, totalChunks) {
+  const apiKey = apiKeyInput.value.trim();
+  if (!apiKey) throw new Error('Insira sua chave da API OpenAI.');
+  if (!apiKey.startsWith('sk-')) throw new Error('Chave inválida. Deve começar com "sk-".');
+
+  const label = totalChunks > 1 ? ` (parte ${chunkIndex + 1}/${totalChunks})` : '';
+  log(`Enviando para Whisper${label} (${fmtSize(audioBlob.size)})...`);
+  progressLabel.textContent = `Transcrevendo${label}...`;
+
+  const fd = new FormData();
+  fd.append('file', audioBlob, 'audio.mp3');
+  fd.append('model', 'whisper-1');
+  fd.append('response_format', 'verbose_json');
+  const lang = langSelect.value;
+  if (lang) fd.append('language', lang);
+
+  const res = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+    method: 'POST',
+    headers: { 'Authorization': `Bearer ${apiKey}` },
+    body: fd
+  });
+
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(`Whisper: ${err?.error?.message || 'Erro ' + res.status}`);
+  }
+
+  log(`Transcrição${label} recebida!`);
+  return await res.json();
+}
+
+function segmentsToSRT(segs) {
+  if (!segs?.length) return '';
+  return segs.map((s, i) =>
+    `${i+1}\n${fmtSRT(s.start)} --> ${fmtSRT(s.end)}\n${s.text.trim()}\n`
+  ).join('\n');
+}
+
+function fmtSRT(sec) {
+  const h = Math.floor(sec/3600), m = Math.floor((sec%3600)/60),
+        s = Math.floor(sec%60), ms = Math.round((sec%1)*1000);
+  return `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')},${String(ms).padStart(3,'0')}`;
+}
+
+convertBtn.addEventListener('click', async () => {
+  if (!selectedFile) return;
+  hideError();
+  convertBtn.disabled = true;
+  convertBtn.textContent = 'Processando...';
+  resultSection.classList.remove('visible');
+  progressSection.classList.add('visible');
+  progressBar.style.width = '0%';
+  transcriptionText = ''; srtText = '';
+  setStep(2);
+
+  try {
+    await initFFmpeg();
+
+    const format = formatSelect.value;
+    const bitrate = bitrateSelect.value;
+    const ext = selectedFile.name.split('.').pop() || 'mp4';
+    const inputName = 'input.' + ext;
+    const baseName = selectedFile.name.replace(/\.[^/.]+$/, '');
+    const outputName = 'output.' + format;
+
+    log('Carregando arquivo...');
+    progressLabel.textContent = 'Carregando vídeo na memória...';
+    progressBar.style.width = '10%';
+    ff.FS('writeFile', inputName, await fetchFile(selectedFile));
+
+    // === 1. Extract main audio ===
+    log('Extraindo áudio principal...');
+    progressLabel.textContent = 'Extraindo áudio...';
+    const args = ['-i', inputName, '-vn'];
+    if (format === 'mp3') args.push('-acodec', 'libmp3lame', '-b:a', bitrate);
+    else args.push('-acodec', 'pcm_s16le');
+    args.push(outputName);
+    await ff.run(...args);
+
+    const audioData = ff.FS('readFile', outputName);
+    const mimes = { mp3: 'audio/mpeg', wav: 'audio/wav' };
+    const audioBlob = new Blob([audioData.buffer], { type: mimes[format] });
+    downloadAudioBtn.href = URL.createObjectURL(audioBlob);
+    downloadAudioBtn.download = baseName + '.' + format;
+    log(`Áudio extraído: ${fmtSize(audioBlob.size)}`);
+
+    // === 2. Whisper transcription with auto-chunking ===
+    if (whisperEnabled) {
+      setStep(3);
+
+      // First, create a single compressed audio to check size
+      log('Comprimindo áudio para Whisper...');
+      progressLabel.textContent = 'Comprimindo áudio...';
+      progressBar.style.width = '50%';
+
+      await ff.run('-i', inputName, '-vn', '-acodec', 'libmp3lame', '-b:a', '64000', '-ar', '16000', '-ac', '1', 'whisper_full.mp3');
+      const fullData = ff.FS('readFile', 'whisper_full.mp3');
+      const fullSize = fullData.byteLength;
+      log(`Áudio comprimido: ${fmtSize(fullSize)}`);
+
+      let allText = '';
+      let allSegments = [];
+
+      if (fullSize <= 24 * 1048576) {
+        // Small enough — send as single file
+        const wBlob = new Blob([fullData.buffer], { type: 'audio/mpeg' });
+        progressBar.style.width = '70%';
+        const result = await transcribeChunk(wBlob, 0, 1);
+        allText = result.text || '';
+        allSegments = result.segments || [];
+      } else {
+        // Need to split into chunks
+        // Estimate total duration from compressed file (64kbps = 8000 bytes/sec)
+        const estimatedDuration = fullSize / 8000;
+        const numChunks = Math.ceil(estimatedDuration / CHUNK_DURATION_SEC);
+        log(`Áudio longo (~${fmtTime(estimatedDuration)}). Dividindo em ${numChunks} partes de ~20 min...`);
+
+        // Clean up full file
+        try { ff.FS('unlink', 'whisper_full.mp3'); } catch(e) {}
+
+        let timeOffset = 0;
+
+        for (let i = 0; i < numChunks; i++) {
+          const startSec = i * CHUNK_DURATION_SEC;
+          const chunkName = `chunk_${i}.mp3`;
+
+          log(`Extraindo parte ${i + 1}/${numChunks} (${fmtTime(startSec)} → ${fmtTime(startSec + CHUNK_DURATION_SEC)})...`);
+          progressLabel.textContent = `Cortando parte ${i + 1} de ${numChunks}...`;
+          progressBar.style.width = (55 + (i / numChunks) * 20) + '%';
+
+          await ff.run(
+            '-i', inputName,
+            '-ss', String(startSec),
+            '-t', String(CHUNK_DURATION_SEC),
+            '-vn', '-acodec', 'libmp3lame', '-b:a', '64000', '-ar', '16000', '-ac', '1',
+            chunkName
+          );
+
+          let chunkData;
+          try {
+            chunkData = ff.FS('readFile', chunkName);
+          } catch(e) {
+            log(`Parte ${i + 1} vazia, pulando...`);
+            continue;
+          }
+
+          if (chunkData.byteLength < 1000) {
+            log(`Parte ${i + 1} muito pequena, pulando...`);
+            try { ff.FS('unlink', chunkName); } catch(e) {}
+            continue;
+          }
+
+          const chunkBlob = new Blob([chunkData.buffer], { type: 'audio/mpeg' });
+          log(`Parte ${i + 1}: ${fmtSize(chunkBlob.size)}`);
+
+          progressBar.style.width = (60 + ((i + 0.5) / numChunks) * 35) + '%';
+
+          const result = await transcribeChunk(chunkBlob, i, numChunks);
+
+          // Accumulate text
+          allText += (allText ? ' ' : '') + (result.text || '');
+
+          // Accumulate segments with time offset
+          if (result.segments) {
+            for (const seg of result.segments) {
+              allSegments.push({
+                ...seg,
+                start: seg.start + startSec,
+                end: seg.end + startSec,
+              });
+            }
+          }
+
+          // Cleanup chunk
+          try { ff.FS('unlink', chunkName); } catch(e) {}
+        }
+      }
+
+      // Clean up
+      try { ff.FS('unlink', 'whisper_full.mp3'); } catch(e) {}
+
+      transcriptionText = allText;
+      srtText = segmentsToSRT(allSegments);
+
+      transcriptBox.textContent = transcriptionText;
+      transcriptContainer.style.display = 'block';
+
+      downloadTxtBtn.href = URL.createObjectURL(new Blob([transcriptionText], { type: 'text/plain' }));
+      downloadTxtBtn.download = baseName + '.txt';
+
+      if (srtText) {
+        downloadSrtBtn.href = URL.createObjectURL(new Blob([srtText], { type: 'text/plain' }));
+        downloadSrtBtn.download = baseName + '.srt';
+        downloadSrtBtn.style.display = 'inline-flex';
+      } else downloadSrtBtn.style.display = 'none';
+
+      const wordCount = transcriptionText.split(/\s+/).filter(w => w).length;
+      resultInfo.textContent = `Áudio: ${baseName}.${format} (${fmtSize(audioBlob.size)}) · ${wordCount.toLocaleString('pt-BR')} palavras transcritas`;
+
+    } else {
+      transcriptContainer.style.display = 'none';
+      resultInfo.textContent = `Áudio extraído: ${baseName}.${format} (${fmtSize(audioBlob.size)})`;
+    }
+
+    // Final cleanup
+    try { ff.FS('unlink', inputName); } catch(e) {}
+    try { ff.FS('unlink', outputName); } catch(e) {}
+
+    progressSection.classList.remove('visible');
+    resultSection.classList.add('visible');
+    log('Concluído!');
+
+  } catch (err) {
+    console.error(err);
+    showError(err.message);
+    progressSection.classList.remove('visible');
+    log('ERRO: ' + err.message);
+  } finally {
+    convertBtn.disabled = false;
+    convertBtn.textContent = whisperEnabled ? 'Extrair Áudio + Transcrever' : 'Extrair Áudio';
+  }
+});
+
+copyBtn.addEventListener('click', () => {
+  if (!transcriptionText) return;
+  navigator.clipboard.writeText(transcriptionText).then(() => {
+    copyBtn.textContent = '✅ Copiado!';
+    setTimeout(() => { copyBtn.textContent = '📋 Copiar Texto'; }, 2000);
+  });
+});
+
+apiKeyInput.addEventListener('input', () => { try { sessionStorage.setItem('_oai_k', apiKeyInput.value); } catch(e) {} });
+try { const k = sessionStorage.getItem('_oai_k'); if (k) apiKeyInput.value = k; } catch(e) {}
+</script>
+</body>
+</html>
